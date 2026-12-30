@@ -136,39 +136,131 @@ def _is_modern(exe: str) -> bool:
     return os.path.isfile(os.path.join(root, "abl.live", "abl", "live", "licensing", "types.pyc"))
 
 
-def installations() -> list[Install]:
-    """Enumerate Live installations below ``C:\\ProgramData\\Ableton``.
+DEFAULT_BASE = r"C:\ProgramData\Ableton"
+CONFIG_DIR = os.path.join(os.environ.get("APPDATA", ""), "AbletonPatcher")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
-    Newest build first. The executable name itself provides edition and version
-    (e.g. ``Ableton Live 12 Suite.exe``), and the version is refined from the
-    FileVersion resource when available.
+
+def _live_exes(folder: str) -> list[str]:
+    """Live executables directly inside ``folder`` (installers/uninstallers excluded)."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    return [os.path.join(folder, n) for n in names
+            if n.lower().endswith(".exe") and "live" in n.lower() and "install" not in n.lower()]
+
+
+def _install_from_exe(exe: str, name: str = "") -> Install:
+    """Build an :class:`Install` from an executable path.
+
+    ``name`` is the folder the build was found in (``Live 12 Suite``); the
+    executable name is used when the folder name does not name the edition.
     """
-    base = r"C:\ProgramData\Ableton"
+    label = name or os.path.basename(exe)
+    m = (re.match(r"Live\s+(\d+)\s*(Lite|Intro|Standard|Suite)?", label, re.I)
+         or re.search(r"Live\s+(\d+)\s*(Lite|Intro|Standard|Suite)?", os.path.basename(exe), re.I))
+    version = int(m.group(1)) if m else 12
+    edition = (m.group(2).capitalize() if m and m.group(2) else "Suite")
+    if edition not in EDITIONS:
+        edition = "Suite"
+    build = file_version(exe) or ""
+    if build:
+        try:
+            version = int(build.split(".")[0])
+        except ValueError:
+            pass
+    folder = name or os.path.basename(os.path.dirname(os.path.dirname(exe)))
+    return Install(exe, folder, version, edition, _is_modern(exe), build)
+
+
+def install_from_path(path: str) -> Install | None:
+    """Resolve a user-selected path to a Live installation.
+
+    Accepts the Live executable itself, its ``Program`` folder, the
+    ``Live 12 Suite`` folder that contains ``Program``, or a parent folder such
+    as ``C:\\ProgramData\\Ableton``. Returns ``None`` when no Live executable is
+    found at ``path``.
+    """
+    path = os.path.abspath(os.path.expanduser((path or "").strip().strip('"')))
+    if os.path.isfile(path):
+        return _install_from_exe(path) if path.lower().endswith(".exe") else None
+    if not os.path.isdir(path):
+        return None
+    exes = _live_exes(path) or _live_exes(os.path.join(path, "Program"))
+    if not exes:
+        try:
+            entries = sorted(os.listdir(path))
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.startswith("."):
+                continue
+            sub = os.path.join(path, entry)
+            exes = _live_exes(os.path.join(sub, "Program")) or _live_exes(sub)
+            if exes:
+                break
+    if not exes:
+        return None
+    exe = exes[0]
+    parent = os.path.basename(os.path.dirname(exe))
+    name = (os.path.basename(os.path.dirname(os.path.dirname(exe)))
+            if parent.lower() == "program" else parent)
+    return _install_from_exe(exe, name)
+
+
+def custom_paths() -> list[str]:
+    """Install paths the user picked manually (kept in ``%APPDATA%``)."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        paths = data.get("install_paths") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return []
+    return [p for p in paths if isinstance(p, str) and p] if isinstance(paths, list) else []
+
+
+def remember_path(path: str):
+    """Persist a manually selected install path (newest first, no duplicates)."""
+    path = os.path.abspath(path)
+    paths = [p for p in custom_paths() if os.path.normcase(p) != os.path.normcase(path)]
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump({"install_paths": [path] + paths}, f, indent=2)
+    except OSError:
+        pass
+
+
+def installations(extra: list[str] | None = None) -> list[Install]:
+    """Enumerate Live installations: the standard folder plus manually picked paths.
+
+    ``C:\\ProgramData\\Ableton`` is scanned for every ``Live N Edition`` build;
+    paths remembered from the GUI (or passed in ``extra``) are resolved with
+    :func:`install_from_path`. Newest build first, duplicates skipped.
+    """
     out: list[Install] = []
-    if not os.path.isdir(base):
-        return out
-    for entry in os.listdir(base):
-        if entry.startswith(".") or "Live" not in entry:
-            continue
-        path = os.path.join(base, entry)
-        program = os.path.join(path, "Program")
-        if not os.path.isdir(program):
-            continue
-        m = re.match(r"Live\s+(\d+)\s*(Lite|Intro|Standard|Suite)?", entry, re.I)
-        version = int(m.group(1)) if m else 12
-        edition = (m.group(2).capitalize() if m and m.group(2) else "Suite")
-        if edition not in EDITIONS:
-            edition = "Suite"
-        for f in os.listdir(program):
-            if f.lower().endswith(".exe") and "Live" in f and "install" not in f.lower():
-                exe = os.path.join(program, f)
-                build = file_version(exe) or ""
-                if build:
-                    try:
-                        version = int(build.split(".")[0])
-                    except ValueError:
-                        pass
-                out.append(Install(exe, entry, version, edition, _is_modern(exe), build))
+    seen: set[str] = set()
+
+    def add(inst: Install):
+        key = os.path.normcase(os.path.abspath(inst.exe))
+        if key not in seen:
+            seen.add(key)
+            out.append(inst)
+
+    if os.path.isdir(DEFAULT_BASE):
+        for entry in os.listdir(DEFAULT_BASE):
+            if entry.startswith(".") or "Live" not in entry:
+                continue
+            program = os.path.join(DEFAULT_BASE, entry, "Program")
+            if not os.path.isdir(program):
+                continue
+            for exe in _live_exes(program):
+                add(_install_from_exe(exe, entry))
+    for p in (custom_paths() if extra is None else extra):
+        inst = install_from_path(p)
+        if inst:
+            add(inst)
     out.sort(key=lambda i: (i.version, [int(x) for x in i.build.split(".")] if i.build else [0]),
              reverse=True)
     return out

@@ -29,10 +29,10 @@ Smoke test before publishing:
 ## Release
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
-gh release create v1.0.0 dist/AbletonPatcher.exe `
-    --title "Ableton Patcher 1.0.0" --notes-file CHANGELOG.md
+git tag v1.1.0
+git push origin v1.1.0
+gh release create v1.1.0 dist/AbletonPatcher.exe `
+    --title "Ableton Patcher 1.1.0" --notes-file CHANGELOG.md
 ```
 
 ## Version bumps

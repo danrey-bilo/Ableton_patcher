@@ -6,7 +6,7 @@ Live again and verifies through Live's own log that the licence was accepted.
 All real work lives in :mod:`core`; this module is only the thin Tk front end.
 
 The worker runs in a thread and talks to the UI through ``self.q`` (``log``,
-``status``, ``hwid``, ``installs``, ``busy``, ``done``) so that Tk never gets
+``status``, ``hwid``, ``busy``, ``done``) so that Tk never gets
 touched from a non-UI thread.
 """
 
@@ -20,7 +20,7 @@ import traceback
 
 import core
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
 BG = "#171717"
 PANEL = "#212121"
@@ -30,7 +30,7 @@ ACCENT = "#f5b544"
 GREEN = "#7bd88f"
 RED = "#ff6b6b"
 
-VERSION = "1.0"
+VERSION = "1.1.0"
 LOG_PATH = os.path.join(os.environ.get("TEMP", "."), "ableton_patcher.log")
 
 
@@ -42,9 +42,9 @@ class App(tk.Tk):
         self.title("Ableton Patcher %s" % VERSION)
         self.configure(bg=BG)
         self.resizable(False, False)
-        self.geometry("480x560+%d+%d" % (
+        self.geometry("480x600+%d+%d" % (
             (self.winfo_screenwidth() - 480) // 2,
-            (self.winfo_screenheight() - 560) // 3,
+            (self.winfo_screenheight() - 600) // 3,
         ))
         try:
             self.iconbitmap(os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(__file__)), "icon.ico"))
@@ -87,6 +87,21 @@ class App(tk.Tk):
         tk.Label(sel, text="Build", bg=BG, fg=DIM, font=("Consolas", 9)).pack(side="left")
         self.install_box = ttk.Combobox(sel, state="readonly", font=("Segoe UI", 9))
         self.install_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.install_box.bind("<<ComboboxSelected>>", self._on_select)
+
+        path_row = tk.Frame(self, bg=BG)
+        path_row.pack(fill="x", padx=22, pady=(8, 0))
+        tk.Label(path_row, text="Path", bg=BG, fg=DIM, font=("Consolas", 9)).pack(side="left")
+        self.path_var = tk.StringVar()
+        self.path_entry = tk.Entry(path_row, textvariable=self.path_var, bg=PANEL, fg=FG,
+                                   insertbackground=FG, relief="flat", font=("Segoe UI", 9), bd=0)
+        self.path_entry.pack(side="left", fill="x", expand=True, padx=(8, 6), ipady=4)
+        self.path_entry.bind("<Return>", lambda _e: self._apply_path(self.path_var.get()))
+        self.browse_btn = tk.Button(path_row, text="Browse...", command=self.browse,
+                                    bg=PANEL, fg=FG, relief="flat", bd=0,
+                                    activebackground="#2e2e2e", activeforeground=FG,
+                                    font=("Segoe UI", 9), cursor="hand2", padx=8)
+        self.browse_btn.pack(side="left")
 
         self.log = tk.Text(self, bg=PANEL, fg=FG, relief="flat", font=("Consolas", 9),
                            height=11, wrap="word", bd=0, state="disabled")
@@ -132,16 +147,12 @@ class App(tk.Tk):
                 elif kind == "hwid":
                     self.hwid.delete(0, "end")
                     self.hwid.insert(0, text)
-                elif kind == "installs":
-                    self.installs = text
-                    self.install_box["values"] = [i.label for i in text]
-                    if text:
-                        self.install_box.current(0)
                 elif kind == "busy":
                     self.busy = text
                     state = "disabled" if text else "normal"
                     self.go_btn.configure(state=state, text="WORKING..." if text else "ACTIVATE")
                     self.undo_btn.configure(state=state)
+                    self.browse_btn.configure(state=state)
                 elif kind == "done":
                     self.status.configure(text=text[0], fg=text[1])
         except queue.Empty:
@@ -172,7 +183,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------- start
     def _auto(self):
-        """Startup hook: re-elevate when needed, otherwise start the work immediately."""
+        """Startup hook: re-elevate when needed, load builds and start the work."""
         admin = not core.need_admin()
         LOG_PATH and open(LOG_PATH, "w", encoding="utf-8").write(
             "admin=%s frozen=%s\n" % (admin, getattr(sys, "frozen", False)))
@@ -184,11 +195,90 @@ class App(tk.Tk):
             core.elevate()
             self.destroy()
             return
-        self.run()
+        self._load_installs()
+        if self.installs:
+            self.run()
+        else:
+            self.status_set("Ableton Live not found - choose its folder.")
+            self.log_line("!Ableton Live not found in %s." % core.DEFAULT_BASE)
+            self.log_line("Use Browse... or paste the Live folder / exe path into Path, then press ACTIVATE.")
+
+    # ------------------------------------------------------- installations
+    def _load_installs(self):
+        """Fill the build selector from the standard folder and the saved paths."""
+        insts = core.installations()
+        self.installs = insts
+        self.install_box["values"] = [i.label for i in insts]
+        if insts:
+            self.install_box.current(0)
+            self.path_var.set(insts[0].exe)
+        else:
+            self.install_box.set("")
+            self.path_var.set("")
+
+    def _on_select(self, _event=None):
+        idx = self.install_box.current()
+        if 0 <= idx < len(self.installs):
+            self.path_var.set(self.installs[idx].exe)
+
+    def _apply_path(self, raw: str) -> bool:
+        """Resolve a typed or browsed path, remember it and select that build."""
+        raw = (raw or "").strip().strip('"')
+        inst = core.install_from_path(raw) if raw else None
+        if inst is None:
+            self.status_set("Ableton Live not found at that path.")
+            self.log_line("!No Ableton Live executable in %s" % (raw or "(empty path)"))
+            return False
+        core.remember_path(inst.exe)
+        exes = [os.path.normcase(i.exe) for i in self.installs]
+        key = os.path.normcase(inst.exe)
+        if key in exes:
+            idx = exes.index(key)
+        else:
+            self.installs.append(inst)
+            idx = len(self.installs) - 1
+        self.install_box["values"] = [i.label for i in self.installs]
+        self.install_box.current(idx)
+        self.path_var.set(inst.exe)
+        self.log_line("Selected: %s" % inst.exe)
+        return True
+
+    def browse(self):
+        """Pick the Ableton Live folder (the one that contains Program) with a dialog."""
+        if self.busy:
+            return
+        start = ""
+        idx = self.install_box.current()
+        if 0 <= idx < len(self.installs):
+            start = os.path.dirname(os.path.dirname(self.installs[idx].exe))
+        elif os.path.isdir(core.DEFAULT_BASE):
+            start = core.DEFAULT_BASE
+        folder = filedialog.askdirectory(parent=self, title="Select the Ableton Live folder",
+                                         initialdir=start or None, mustexist=True)
+        if not folder:
+            return
+        if not self._apply_path(folder):
+            messagebox.showerror(
+                "Ableton Patcher",
+                "No Ableton Live executable was found in:\n%s\n\n"
+                "Pick the 'Live 12 Suite' folder (it contains Program), or paste the "
+                "path to the .exe into the Path field." % folder)
 
     def run(self):
         """Reset the log, lock the controls and start the activation worker."""
         if self.busy:
+            return
+        idx = self.install_box.current()
+        inst = self.installs[idx] if 0 <= idx < len(self.installs) else None
+        typed = self.path_var.get().strip()
+        if typed and (inst is None or os.path.normcase(typed) != os.path.normcase(inst.exe)):
+            if not self._apply_path(typed):
+                self.q.put(("done", ("Ableton Live not found.", RED)))
+                return
+            inst = self.installs[self.install_box.current()]
+        if inst is None:
+            self.status_set("Ableton Live not found - choose its folder.")
+            self.log_line("!Choose the Ableton Live folder with Browse... or paste its path.")
             return
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write("---- activate ----\n")
@@ -196,27 +286,19 @@ class App(tk.Tk):
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
         self.q.put(("busy", True))
-        self.sel_index = self.install_box.current()
-        threading.Thread(target=self._worker, args=(self.sel_index,), daemon=True).start()
+        threading.Thread(target=self._worker, args=(inst,), daemon=True).start()
 
     # ------------------------------------------------------------ worker
-    def _worker(self, idx: int):
+    def _worker(self, inst):
         """Full activation pipeline, run off the UI thread.
 
-        Steps: pick the installation, obtain HWID candidates (memory scan, then
-        the manual field, then a previous licence), close Live, patch, then for
-        every candidate write the licence, start Live and wait for the
-        ``IsUnlocked`` verdict; a rejected HWID is followed by the next one.
+        Steps: obtain HWID candidates (memory scan, then the manual field, then
+        a previous licence), close Live, patch, then for every candidate write
+        the licence, start Live and wait for the ``IsUnlocked`` verdict; a
+        rejected HWID is followed by the next one.
         """
         try:
-            self.status_set("Looking for Ableton installations...")
-            insts = core.installations()
-            self.q.put(("installs", insts))
-            if not insts:
-                self._fail("Ableton Live not found.",
-                           "No Live installation in C:\\ProgramData\\Ableton.")
-                return
-            inst = insts[idx] if 0 <= idx < len(insts) else insts[0]
+            self.status_set("Preparing %s..." % inst.label)
             self.log_line("Build: %s" % inst.label)
             self.log_line("Exe: %s" % inst.exe)
 
@@ -307,18 +389,18 @@ class App(tk.Tk):
         """Revert the patch in the background."""
         if self.busy:
             return
+        idx = self.install_box.current()
+        inst = self.installs[idx] if 0 <= idx < len(self.installs) else None
+        if inst is None:
+            self.status_set("Ableton Live not found - choose its folder.")
+            self.log_line("!Choose the Ableton Live folder with Browse... or paste its path.")
+            return
         self.q.put(("busy", True))
-        threading.Thread(target=self._undo_worker, daemon=True).start()
+        threading.Thread(target=self._undo_worker, args=(inst,), daemon=True).start()
 
-    def _undo_worker(self):
+    def _undo_worker(self, inst):
         """Close Live, restore the backup and delete the licence files."""
         try:
-            insts = core.installations()
-            self.q.put(("installs", insts))
-            if not insts:
-                self._fail("Ableton not found.", "")
-                return
-            inst = insts[0]
             if core.is_running():
                 core.close_live(self.log_line)
             core.undo(inst.exe, inst.version, self.log_line)

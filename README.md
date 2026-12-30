@@ -36,7 +36,7 @@ seconds — Live is patched, licensed for this machine and started again.
 
 | | |
 |---|---|
-| **Finds Live itself** | Scans `C:\ProgramData\Ableton` for every installed build and picks the newest one |
+| **Finds Live itself** | Scans `C:\ProgramData\Ableton` for every installed build and picks the newest one; **Browse...** or the **Path** field points it at any other folder or exe |
 | **Reads the real HWID** | Extracts it from the Live process memory and filters out licence serials |
 | **Patches the engine** | Swaps the embedded Ableton public key for the Team R2R key, in place, size-preserving |
 | **Writes the licence** | Signs a full licence (`Unlock.json`) with the R2R private key for your HWID |
@@ -51,9 +51,13 @@ seconds — Live is patched, licensed for this machine and started again.
 3. Wait for **“Done. Ableton is activated.”**
 4. Live opens activated. Done.
 
-> If the HWID field ends up wrong (or empty), close the window, open Live →
+> If the HWID field ends up wrong (or is empty), close the window, open Live →
 > *Authorize offline* dialog, copy the 24 hex characters into the field and press
 > **ACTIVATE** again.
+
+> Live installed somewhere else? Press **Browse...** and pick the `Live 12 Suite`
+> folder (the one that contains `Program`), or paste the folder or `.exe` path into
+> the **Path** field, then press **ACTIVATE**. The path is remembered for the next run.
 
 ## Requirements
 
@@ -78,6 +82,7 @@ seconds — Live is patched, licensed for this machine and started again.
 
 | Symptom | Fix |
 |---|---|
+| `Ableton Live not found` | Press **Browse...** and pick the `Live 12 Suite` folder, or paste the path to `Ableton Live 12 Suite.exe` into **Path** |
 | `Original key not found` | Unsupported build — undo with `Undo`, update Live, run again |
 | `Could not close Ableton Live` | Close Live manually, then press **ACTIVATE** |
 | `Activation not confirmed` | Paste your HWID from the Live *Authorize offline* dialog |

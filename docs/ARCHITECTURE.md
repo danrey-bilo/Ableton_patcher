@@ -18,7 +18,7 @@ module, no third-party runtime dependencies beyond `cryptography`.
 | Section | Functions |
 |---|---|
 | types | `PatchError`, `Install` |
-| installations | `installations`, `_is_modern`, `file_version`, `live_pids`, `is_running`, `data_dirs`, `data_dir`, `unlock_dir` |
+| installations | `installations`, `install_from_path`, `custom_paths`, `remember_path`, `_install_from_exe`, `_live_exes`, `_is_modern`, `file_version`, `live_pids`, `is_running`, `data_dirs`, `data_dir`, `unlock_dir` |
 | HWID | `scan_hwids`, `find_hwids`, `rank_hwids`, `_is_serial`, `normalize_hwid`, `stored_hwid` |
 | patch | `is_patched`, `bak_path`, `wait_writable`, `patch_exe`, `undo` |
 | process | `close_live`, `start_live`, `_pid_alive`, `_kill` |
@@ -35,9 +35,10 @@ Constants: `OLD_SIGNKEY` / `NEW_SIGNKEY` (DER public keys as hex),
 app._auto ──> elevated? ──no──> core.elevate() ─┐
    │ yes                                         │ new process
    v                                             │
-app.run ──> thread: app._worker <───────────────┘
+app._load_installs ──> core.installations() ──> [Install]  (standard folder + saved paths)
+app.browse / Path field ──> core.install_from_path() ──> Install, core.remember_path()
+app.run ──> thread: app._worker(inst) <─────────┘
               │
-              ├─ core.installations() ──────────> Install
               ├─ core.find_hwids() ─────────────> [HWID, ...]
               ├─ core.close_live() ─────────────> PID gone, file released
               ├─ core.patch_exe() ──────────────> exe patched, .bak written
@@ -51,7 +52,7 @@ app.run ──> thread: app._worker <──────────────�
 ## Threading
 
 Tk is single-threaded, so the worker never touches widgets. It pushes tuples to
-`self.q` (`log`, `status`, `hwid`, `installs`, `busy`, `done`) and `_pump()`
+`self.q` (`log`, `status`, `hwid`, `busy`, `done`) and `_pump()`
 drains the queue from the Tk main loop every 80 ms. `busy` disables both buttons,
 which also prevents overlapping runs.
 

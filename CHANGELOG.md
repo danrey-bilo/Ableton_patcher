@@ -2,6 +2,18 @@
 
 All notable changes to this project. Versions follow SemVer.
 
+## 1.1.0 — 2026-12-30
+
+### Added
+- Manual install path: the **Path** field and **Browse...** button pick any Ableton Live folder or executable instead of relying on `C:\ProgramData\Ableton`.
+- The chosen path is remembered in `%APPDATA%\AbletonPatcher\config.json` and shown in the build selector on the next launch.
+- `core.install_from_path()` resolves an `.exe`, its `Program` folder, the `Live 12 Suite` folder or a parent folder such as `C:\ProgramData\Ableton`.
+
+### Changed
+- `core.installations()` scans the standard folder plus every saved custom path (newest build first, duplicates skipped).
+- Activation and `Undo` use the build selected in the window instead of always the first one found.
+- With no build found at startup the window waits for a folder instead of failing the run.
+
 ## 1.0.0 — 2026-12-05
 
 First public release.
